@@ -305,7 +305,8 @@ class Zerodha(Broker):
         DAILY("Zerodha"))
 
     def login_url(self, k, state):
-        return "https://kite.zerodha.com/connect/login?v=3&api_key=" + qs(k["api_key"])
+        # redirect_params: Kite sends these back to the redirect URL, so the callback can check the state
+        return "https://kite.zerodha.com/connect/login?v=3&api_key=" + qs(k["api_key"]) + "&redirect_params=" + qs("state=" + state, safe="")
 
     def exchange(self, k, q):
         rt = q.get("request_token")
@@ -631,7 +632,7 @@ class Kotak(Broker):
             raise Refused("Kotak Neo refused the MPIN: " + (_message(json.dumps(r)) or "check it and try again"))
         base = d.get("baseUrl") or "https://cis.kotaksecurities.com"
         host = urllib.parse.urlparse(base).hostname or ""
-        if not base.startswith("https://") or not host.endswith(("kotaksecurities.com", "kotakneo.com")):
+        if not base.startswith("https://") or not any(host == d or host.endswith("." + d) for d in ("kotaksecurities.com", "kotakneo.com")):
             raise Refused("Kotak Neo sent an address that is not its own. Nothing was sent there.")
         return {"base": base.rstrip("/")}
 

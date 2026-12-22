@@ -52,7 +52,9 @@ def download(sym, tf):
 
 
 def path(sym, tf):
-    return ROOT / tf / f"{sym}.pkl"
+    if tf not in ("1d", "5m", "60m"):
+        raise ValueError("Unknown timeframe.")
+    return ROOT / tf / f"{M.check_sym(sym)}.pkl"
 
 
 def save(sym, tf, df):
@@ -67,6 +69,8 @@ def save(sym, tf, df):
 
 
 def load(sym, tf):
+    if not M.valid_sym(sym):
+        return None
     p = path(sym, tf)
     return pd.read_pickle(p) if p.exists() else None
 
@@ -74,6 +78,9 @@ def load(sym, tf):
 def fetch_all(syms, tfs=("5m", "60m", "1d"), fresh_hours=6, log=print):
     done = 0
     for i, s in enumerate(syms):
+        if not M.valid_sym(s):
+            log(f"skip {s!r}: not a valid symbol")
+            continue
         for tf in tfs:
             p = path(s, tf)
             if p.exists() and time.time() - p.stat().st_mtime < fresh_hours * 3600:

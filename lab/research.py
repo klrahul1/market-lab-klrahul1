@@ -317,7 +317,7 @@ def build(sym):
 
 
 def report(sym, fresh=False):
-    p = DIR / f"{sym}.json"
+    p = DIR / f"{M.check_sym(sym)}.json"
     if not fresh and p.exists() and time.time() - p.stat().st_mtime < 12 * 3600:
         return json.loads(p.read_text())
     r = build(sym)

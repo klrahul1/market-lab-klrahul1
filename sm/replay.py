@@ -24,6 +24,8 @@ LOCK = threading.Lock()
 
 
 def _load(sym, tf):
+    if not M.valid_sym(sym) or tf not in ("1d", "5m", "60m"):
+        return None
     p = BARS / tf / f"{sym}.pkl"
     if not p.exists():
         return None

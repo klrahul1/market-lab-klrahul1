@@ -3,9 +3,10 @@
   free      the default. Public data polled every few seconds (Yahoo Finance charts, NSE's public website).
   <broker>  the user's own API keys at one of the supported brokers. Changes are pushed to the page every 250 ms.
 
-The keys are saved only on this computer, in data/settings.json (the data/ folder is never uploaded to GitHub: see
+The keys are saved only on this computer, in data/settings.json, encrypted for your Windows account on Windows (the data/ folder is never uploaded to GitHub: see
 .gitignore). They are sent to one place only: that broker's own servers. They are never printed, logged, or sent
 back to the page. Market data only: this module never places orders."""
+import base64
 import datetime as dt
 import json
 import os
@@ -38,15 +39,74 @@ _CUR = {"feed": None}
 
 
 # ----------------------------------------------------------------------------- settings (kept on this computer only)
+# On Windows the file is encrypted with DPAPI (CryptProtectData): only your Windows account on this computer can
+# read it, so a copy of the file (backup, cloud sync, another user, a stolen disk) is useless. Elsewhere the file
+# is plain JSON readable only by you (mode 600).
+_ENTROPY = b"market-lab settings v1"
+_SEALED = "dpapi"
+
+
+def _dpapi(data, protect):
+    import ctypes
+    from ctypes import wintypes
+
+    class Blob(ctypes.Structure):
+        _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_char))]
+
+    def blob(b):
+        buf = ctypes.create_string_buffer(b, len(b))
+        return Blob(len(b), ctypes.cast(buf, ctypes.POINTER(ctypes.c_char))), buf
+
+    crypt32, kernel32 = ctypes.WinDLL("crypt32", use_last_error=True), ctypes.WinDLL("kernel32", use_last_error=True)
+    fn = crypt32.CryptProtectData if protect else crypt32.CryptUnprotectData
+    fn.argtypes = [ctypes.POINTER(Blob), ctypes.c_void_p, ctypes.POINTER(Blob), ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(Blob)]
+    fn.restype = wintypes.BOOL
+    kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+    kernel32.LocalFree.restype = ctypes.c_void_p
+    (src, _keep1), (ent, _keep2), out = blob(data), blob(_ENTROPY), Blob()
+    if not fn(ctypes.byref(src), None, ctypes.byref(ent), None, None, 0x1, ctypes.byref(out)):     # 0x1: never show UI
+        raise OSError(f"Windows could not {'encrypt' if protect else 'decrypt'} the settings (error {ctypes.get_last_error()}).")
+    try:
+        return ctypes.string_at(out.pbData, out.cbData)
+    finally:
+        kernel32.LocalFree(ctypes.cast(out.pbData, ctypes.c_void_p))
+
+
+def _seal(d):
+    text = json.dumps(d, indent=1)
+    if os.name != "nt":
+        return text
+    return json.dumps({_SEALED: base64.b64encode(_dpapi(text.encode(), True)).decode()})
+
+
+def _unseal(d):
+    if isinstance(d, dict) and set(d) == {_SEALED}:
+        return json.loads(_dpapi(base64.b64decode(d[_SEALED]), False).decode())
+    return d
+
+
 def _read():
     for p in (SETTINGS, OLD_SECRETS):
         try:
-            d = json.loads(p.read_text())
+            raw = json.loads(p.read_text())
+            d = _unseal(raw)
             if isinstance(d, dict):
+                if os.name == "nt" and (raw is d or p == OLD_SECRETS) and (any(i in d for i in B.ALL) or d.get("sessions")):
+                    _migrate(d)              # keys from before encryption: encrypt them now
                 return d
         except Exception:
             pass
     return {}
+
+
+def _migrate(d):
+    try:
+        with _SAVE:
+            _write(d)
+            if OLD_SECRETS.exists():
+                OLD_SECRETS.unlink()
+    except Exception:
+        pass
 
 
 def _keys(bid, d=None):
@@ -75,9 +135,9 @@ def enabled():
 def _write(d):
     SETTINGS.parent.mkdir(parents=True, exist_ok=True)
     tmp = SETTINGS.with_suffix(".tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)      # readable only by you (no effect on Windows)
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)      # readable only by you (Windows: encrypted instead)
     with os.fdopen(fd, "w") as f:
-        f.write(json.dumps(d, indent=1))
+        f.write(_seal(d))
     os.replace(tmp, SETTINGS)
     if OLD_SECRETS.exists():                 # one place for the keys from now on
         try:
@@ -218,7 +278,9 @@ def finish_login(bid, q):
     state, t = _PENDING.get(bid, (None, 0))
     if not state or time.time() - t > 900:
         raise ValueError(f"This login was not started from Market Lab, or it took too long. Press Log in to {b.name} again.")
-    if q.get("state") and bid in ("fyers", "paytm") and not secrets.compare_digest(q["state"], state):
+    if bid == "fyers" and not q.get("state"):            # FYERS always sends the state back
+        raise ValueError(f"This login does not belong to the one Market Lab started. Press Log in to {b.name} again.")
+    if q.get("state") and not secrets.compare_digest(str(q["state"]), state):
         raise ValueError(f"This login does not belong to the one Market Lab started. Press Log in to {b.name} again.")
     try:
         s = b.exchange(_keys(bid), q)

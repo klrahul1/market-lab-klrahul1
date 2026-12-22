@@ -18,6 +18,7 @@ import pandas as pd
 
 from sm import feed as F
 from sm import replay as RP
+from sm.market import valid_sym
 from sx import live as L
 from sx import market as M
 from sx import news as N
@@ -445,14 +446,22 @@ class Handler(SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _from_here(self):
+        """The request comes from a page this server sent (or was typed into the address bar). Blocks other
+        websites, including ones on another localhost port, from reaching the API through your browser, and DNS
+        rebinding (a foreign name pointed at 127.0.0.1)."""
+        host = self.headers.get("Host") or ""
+        if host.split(":")[0] not in ("localhost", "127.0.0.1"):
+            return False
+        if self.headers.get("Sec-Fetch-Site") not in (None, "same-origin", "none"):
+            return False
+        origin = self.headers.get("Origin")
+        return origin is None or urlparse(origin).netloc == host
+
     def _local(self):
         """Settings may be changed only by a page served from this computer (stops other websites from
         posting to it through your browser)."""
-        host = (self.headers.get("Host") or "").split(":")[0]
-        origin = self.headers.get("Origin")
-        ok_host = host in ("localhost", "127.0.0.1")
-        ok_origin = origin is None or urlparse(origin).hostname in ("localhost", "127.0.0.1")
-        return ok_host and ok_origin and self.headers.get("X-Requested-With") == "marketlab"
+        return self._from_here() and self.headers.get("X-Requested-With") == "marketlab"
 
     def do_POST(self):
         u = urlparse(self.path)
@@ -479,12 +488,19 @@ class Handler(SimpleHTTPRequestHandler):
         except ValueError as e:
             return self.send_json({"ok": False, "error": str(e)}, 400)
         except Exception as e:
-            return self.send_json({"ok": False, "error": f"Something went wrong: {str(e)[:120]}"}, 500)
+            import traceback
+            traceback.print_exc()
+            return self.send_json({"ok": False, "error": f"Something went wrong ({type(e).__name__}). Details are in the console window."}, 500)
         return self.send_json({"error": "not found"}, 404)
 
     def do_GET(self):
         u = urlparse(self.path)
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
+        if u.path.startswith("/api/"):
+            if not self._from_here():
+                return self.send_json({"error": "forbidden"}, 403)
+            if q.get("sym") and not valid_sym(q["sym"].upper()):
+                return self.send_json({"error": "Unknown symbol."}, 400)
         try:
             # Smart Money
             if u.path == "/api/sm/live":
@@ -547,10 +563,12 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json(chart(q.get("sym", "RELIANCE").upper(), q.get("tf", "5m")))
             if u.path == "/api/tick":
                 return self.send_json(tick([s for s in q.get("syms", "").split(",") if s][:150]))
+        except ValueError as e:
+            return self.send_json({"error": str(e)[:200]}, 500)
         except Exception as e:
             import traceback
             traceback.print_exc()
-            return self.send_json({"error": str(e)}, 500)
+            return self.send_json({"error": f"Something went wrong ({type(e).__name__}). Details are in the console window."}, 500)
         return super().do_GET()
 
 

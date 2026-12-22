@@ -385,7 +385,7 @@ The same guides are inside the app. Click your broker to open it.
 </details>
 
 ### Are my keys safe?
-- They are stored only on your computer, in `data/settings.json`. The page never shows them again.
+- They are stored only on your computer, in `data/settings.json`. On Windows that file is encrypted with your Windows account (DPAPI), so a copy of it is useless on another account or computer; on Mac and Linux it is readable only by you. The page never shows them again.
 - They are sent to one place: your own broker. There is no Market Lab server.
 - The `data` folder is listed in `.gitignore`, so Git leaves it out if you publish your copy. If you share the folder or a ZIP of it yourself, **delete `data/settings.json` first** (and `data/secrets.json` if you used an older version).
 - Market Lab only reads prices. It contains no code that places orders.

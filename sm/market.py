@@ -1,5 +1,6 @@
 """NSE clock in IST (hours, holidays) and plain HTTP helpers shared by the app."""
 import json
+import re
 import time
 import urllib.parse
 import urllib.request
@@ -14,6 +15,21 @@ UA = {"User-Agent": "Mozilla/5.0"}
 DATA = Path(__file__).resolve().parent.parent / "data"
 DATA.mkdir(exist_ok=True)
 HOLI = DATA / "holidays.json"
+
+# A symbol is used as a file name (data/bars/<tf>/<SYM>.pkl, data/research/<SYM>.json), so it may never carry a
+# path: no slashes, backslashes, colons or "..", and no Windows device name (CON, NUL, COM1, ...).
+_SYM = re.compile(r"[A-Za-z0-9^](?:[A-Za-z0-9&_.^-]{0,38}[A-Za-z0-9&_^-])?")
+_DEVICES = re.compile(r"(CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])(\..*)?", re.I)
+
+
+def valid_sym(sym):
+    return isinstance(sym, str) and bool(_SYM.fullmatch(sym)) and ".." not in sym and not _DEVICES.fullmatch(sym)
+
+
+def check_sym(sym):
+    if not valid_sym(sym):
+        raise ValueError("Unknown symbol.")
+    return sym
 
 
 def get(url, timeout=20):
